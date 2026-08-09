@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,11 +21,16 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
+	"golang.org/x/crypto/bcrypt"
 )
 
 const (
 	defaultAccessTokenTTL  = 15 * time.Minute
 	defaultRefreshTokenTTL = 30 * 24 * time.Hour
+
+	// Login rate limiting: max attempts per client IP within the window.
+	loginRateLimitMax    = 10
+	loginRateLimitWindow = time.Minute
 )
 
 type userRecord struct {
@@ -77,41 +83,41 @@ type workflowRunRecord struct {
 }
 
 type taskFieldValueRecord struct {
-	FieldID   string     `json:"fieldId"`
-	Kind      string     `json:"kind"`
-	Text      *string    `json:"text,omitempty"`
-	Number    *float64   `json:"number,omitempty"`
-	Date      *string    `json:"date,omitempty"`
-	Bool      *bool      `json:"bool,omitempty"`
-	OptionID  *string    `json:"optionId,omitempty"`
-	UpdatedAt time.Time  `json:"updatedAt"`
-	Version   int64      `json:"version"`
+	FieldID   string    `json:"fieldId"`
+	Kind      string    `json:"kind"`
+	Text      *string   `json:"text,omitempty"`
+	Number    *float64  `json:"number,omitempty"`
+	Date      *string   `json:"date,omitempty"`
+	Bool      *bool     `json:"bool,omitempty"`
+	OptionID  *string   `json:"optionId,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	Version   int64     `json:"version"`
 }
 
 type taskRecord struct {
-	ID               string                `json:"id"`
-	WorkspaceID      string                `json:"workspaceId"`
-	ProjectID        *string               `json:"projectId,omitempty"`
-	StatusID         *string               `json:"statusId,omitempty"`
-	Stage            string                `json:"stage"`
-	Title            string                `json:"title"`
-	Notes            *string               `json:"notes,omitempty"`
-	CreatedBy        string                `json:"createdBy"`
-	AssignedTo       *string               `json:"assignedTo,omitempty"`
-	CreatedAt        time.Time             `json:"createdAt"`
-	UpdatedAt        time.Time             `json:"updatedAt"`
-	Version          int64                 `json:"version"`
-	InboxEnteredAt   *time.Time            `json:"inboxEnteredAt,omitempty"`
-	SnoozedUntil     *time.Time            `json:"snoozedUntil,omitempty"`
-	InboxDisposition string                `json:"inboxDisposition"`
-	RejectedAt       *time.Time            `json:"rejectedAt,omitempty"`
-	DoneAt           *time.Time            `json:"doneAt,omitempty"`
-	DeadlineDate     *string               `json:"deadlineDate,omitempty"`
-	DeletedAt        *time.Time            `json:"deletedAt,omitempty"`
-	DeletedBy        *string               `json:"deletedBy,omitempty"`
-	SourceType       *string               `json:"sourceType,omitempty"`
-	ExternalID       *string               `json:"externalId,omitempty"`
-	SourceMeta       any                   `json:"sourceMeta,omitempty"`
+	ID               string                 `json:"id"`
+	WorkspaceID      string                 `json:"workspaceId"`
+	ProjectID        *string                `json:"projectId,omitempty"`
+	StatusID         *string                `json:"statusId,omitempty"`
+	Stage            string                 `json:"stage"`
+	Title            string                 `json:"title"`
+	Notes            *string                `json:"notes,omitempty"`
+	CreatedBy        string                 `json:"createdBy"`
+	AssignedTo       *string                `json:"assignedTo,omitempty"`
+	CreatedAt        time.Time              `json:"createdAt"`
+	UpdatedAt        time.Time              `json:"updatedAt"`
+	Version          int64                  `json:"version"`
+	InboxEnteredAt   *time.Time             `json:"inboxEnteredAt,omitempty"`
+	SnoozedUntil     *time.Time             `json:"snoozedUntil,omitempty"`
+	InboxDisposition string                 `json:"inboxDisposition"`
+	RejectedAt       *time.Time             `json:"rejectedAt,omitempty"`
+	DoneAt           *time.Time             `json:"doneAt,omitempty"`
+	DeadlineDate     *string                `json:"deadlineDate,omitempty"`
+	DeletedAt        *time.Time             `json:"deletedAt,omitempty"`
+	DeletedBy        *string                `json:"deletedBy,omitempty"`
+	SourceType       *string                `json:"sourceType,omitempty"`
+	ExternalID       *string                `json:"externalId,omitempty"`
+	SourceMeta       any                    `json:"sourceMeta,omitempty"`
 	FieldValues      []taskFieldValueRecord `json:"fieldValues,omitempty"`
 }
 
@@ -130,7 +136,8 @@ type authStore struct {
 }
 
 type app struct {
-	store *authStore
+	store        *authStore
+	loginLimiter *rateLimiter
 }
 
 func main() {
@@ -143,7 +150,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	r := newRouter(&app{store: store})
+	r := newRouter(&app{
+		store:        store,
+		loginLimiter: newRateLimiter(loginRateLimitMax, loginRateLimitWindow),
+	})
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -316,6 +326,11 @@ func (a *app) handleRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if !a.loginLimiter.allow(clientIP(r), time.Now().UTC()) {
+		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many login attempts, please try again later")
+		return
+	}
+
 	var req dto.LoginRequest
 	if err := decodeJSON(r.Body, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
@@ -651,12 +666,17 @@ func (s *authStore) register(req dto.RegisterRequest, meta clientInfo) (dto.User
 		}
 	}
 
+	passwordHash, err := hashPassword(req.Password)
+	if err != nil {
+		return dto.UserDTO{}, dto.TokensDTO{}, err
+	}
+
 	now := time.Now().UTC()
 	user := userRecord{
 		ID:           newID(),
 		Email:        email,
 		DisplayName:  strings.TrimSpace(req.DisplayName),
-		PasswordHash: hashSecret(req.Password),
+		PasswordHash: passwordHash,
 		CreatedAt:    now,
 		UpdatedAt:    now,
 		Version:      0,
@@ -678,16 +698,20 @@ func (s *authStore) login(req dto.LoginRequest, meta clientInfo) (dto.UserDTO, d
 
 	email := normalizeEmail(req.Email)
 	for _, user := range s.state.Users {
-		if user.Email == email && user.PasswordHash == hashSecret(req.Password) {
-			tokens, err := s.issueTokensLocked(&user, meta)
-			if err != nil {
-				return dto.UserDTO{}, dto.TokensDTO{}, err
-			}
-			if err := s.persistLocked(); err != nil {
-				return dto.UserDTO{}, dto.TokensDTO{}, err
-			}
-			return toUserDTO(user), tokens, nil
+		if user.Email != email {
+			continue
 		}
+		if !checkPassword(user.PasswordHash, req.Password) {
+			break
+		}
+		tokens, err := s.issueTokensLocked(&user, meta)
+		if err != nil {
+			return dto.UserDTO{}, dto.TokensDTO{}, err
+		}
+		if err := s.persistLocked(); err != nil {
+			return dto.UserDTO{}, dto.TokensDTO{}, err
+		}
+		return toUserDTO(user), tokens, nil
 	}
 	return dto.UserDTO{}, dto.TokensDTO{}, errors.New("invalid credentials")
 }
@@ -1115,6 +1139,56 @@ func clientMetadata(r *http.Request) clientInfo {
 	return clientInfo{UserAgent: r.UserAgent(), IPAddress: r.RemoteAddr}
 }
 
+// clientIP returns the request's client IP without the port, used as the rate
+// limiter key. RealIP middleware has already normalized RemoteAddr from proxy
+// headers where present.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// rateLimiter is a simple in-memory sliding-window limiter keyed by an arbitrary
+// string (e.g. client IP). It is safe for concurrent use.
+type rateLimiter struct {
+	mu       sync.Mutex
+	attempts map[string][]time.Time
+	max      int
+	window   time.Duration
+}
+
+func newRateLimiter(max int, window time.Duration) *rateLimiter {
+	return &rateLimiter{
+		attempts: make(map[string][]time.Time),
+		max:      max,
+		window:   window,
+	}
+}
+
+// allow records an attempt for key at time now and reports whether it is within
+// the configured limit. Attempts older than the window are discarded.
+func (l *rateLimiter) allow(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	cutoff := now.Add(-l.window)
+	kept := l.attempts[key][:0]
+	for _, t := range l.attempts[key] {
+		if t.After(cutoff) {
+			kept = append(kept, t)
+		}
+	}
+
+	if len(kept) >= l.max {
+		l.attempts[key] = kept
+		return false
+	}
+	l.attempts[key] = append(kept, now)
+	return true
+}
+
 func validateRegister(req dto.RegisterRequest) error {
 	if strings.TrimSpace(req.Email) == "" || strings.TrimSpace(req.DisplayName) == "" || strings.TrimSpace(req.Password) == "" {
 		return errors.New("email, display name, and password are required")
@@ -1169,9 +1243,28 @@ func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+// hashSecret is used to hash high-entropy, single-use secrets (refresh/access
+// tokens) for storage. SHA-256 is appropriate here because the input is a random
+// 24-byte token, not a low-entropy user password. User passwords use bcrypt
+// (hashPassword / checkPassword) instead.
 func hashSecret(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return fmt.Sprintf("%x", sum[:])
+}
+
+// hashPassword hashes a user password with bcrypt (salted, adaptive cost).
+func hashPassword(password string) (string, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return string(hash), nil
+}
+
+// checkPassword reports whether password matches the stored bcrypt hash. It runs
+// in constant time relative to the hash and never panics on malformed input.
+func checkPassword(hash, password string) bool {
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
 
 func newToken(prefix string) (string, error) {
