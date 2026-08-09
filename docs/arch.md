@@ -602,6 +602,16 @@ const router = createBrowserRouter([
 | Refresh token storage | httpOnly cookie |
 | Access token TTL | 15 minut (standard) |
 | Refresh token TTL | 7 dni (standard) |
+| Hashowanie haseł | **bcrypt** (salt + adaptacyjny koszt); SHA-256 tylko dla wysokoentropijnych tokenów |
+| Rate limit logowania | `POST /auth/login`: 10 prób / minutę na IP, odpowiedź 429 + `Retry-After` |
+
+> **Zaufanie do IP klienta (rate limit):** limiter kluczuje po IP z `RemoteAddr`,
+> który middleware `RealIP` ustawia na podstawie nagłówków `X-Forwarded-For` /
+> `X-Real-IP` / `Forwarded`. Nagłówki te są zaufane **tylko** za poprawnie
+> skonfigurowanym reverse proxy (prod: Caddy/nginx), które je nadpisuje/usuwa. Gdy
+> backend jest osiągalny bezpośrednio (dev, brak proxy), klient może je sfałszować
+> i ominąć limit — deployment produkcyjny **musi** stać za takim proxy. Docelowo:
+> allowlista zaufanych proxy (TODO).
 
 ### 5.2 Widoki i settings_json
 

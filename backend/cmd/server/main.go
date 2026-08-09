@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -327,6 +328,7 @@ func (a *app) handleRegister(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !a.loginLimiter.allow(clientIP(r), time.Now().UTC()) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(loginRateLimitWindow.Seconds())))
 		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "Too many login attempts, please try again later")
 		return
 	}
@@ -697,10 +699,12 @@ func (s *authStore) login(req dto.LoginRequest, meta clientInfo) (dto.UserDTO, d
 	defer s.mu.Unlock()
 
 	email := normalizeEmail(req.Email)
+	matched := false
 	for _, user := range s.state.Users {
 		if user.Email != email {
 			continue
 		}
+		matched = true
 		if !checkPassword(user.PasswordHash, req.Password) {
 			break
 		}
@@ -712,6 +716,14 @@ func (s *authStore) login(req dto.LoginRequest, meta clientInfo) (dto.UserDTO, d
 			return dto.UserDTO{}, dto.TokensDTO{}, err
 		}
 		return toUserDTO(user), tokens, nil
+	}
+
+	// When no account matches the email, still run one bcrypt comparison against a
+	// fixed dummy hash so the response time does not reveal whether the email is
+	// registered (timing-based account enumeration). A matched-but-wrong-password
+	// path already spent one bcrypt compare above.
+	if !matched {
+		checkPassword(dummyPasswordHash, req.Password)
 	}
 	return dto.UserDTO{}, dto.TokensDTO{}, errors.New("invalid credentials")
 }
@@ -1140,8 +1152,15 @@ func clientMetadata(r *http.Request) clientInfo {
 }
 
 // clientIP returns the request's client IP without the port, used as the rate
-// limiter key. RealIP middleware has already normalized RemoteAddr from proxy
-// headers where present.
+// limiter key.
+//
+// SECURITY: RemoteAddr is set by chi's RealIP middleware, which trusts
+// X-Forwarded-For / X-Real-IP / Forwarded headers unconditionally. When the
+// backend is reachable directly (the MVP dev setup, and any deployment not behind
+// a header-sanitizing reverse proxy), a client can spoof those headers to get a
+// fresh limiter bucket per request and bypass the login throttle. This is only
+// safe behind a trusted proxy that strips/sets the forwarded headers — see
+// docs/arch.md §5.1. A trusted-proxy allowlist is tracked as follow-up.
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -1153,10 +1172,11 @@ func clientIP(r *http.Request) string {
 // rateLimiter is a simple in-memory sliding-window limiter keyed by an arbitrary
 // string (e.g. client IP). It is safe for concurrent use.
 type rateLimiter struct {
-	mu       sync.Mutex
-	attempts map[string][]time.Time
-	max      int
-	window   time.Duration
+	mu        sync.Mutex
+	attempts  map[string][]time.Time
+	max       int
+	window    time.Duration
+	nextSweep time.Time
 }
 
 func newRateLimiter(max int, window time.Duration) *rateLimiter {
@@ -1172,6 +1192,8 @@ func newRateLimiter(max int, window time.Duration) *rateLimiter {
 func (l *rateLimiter) allow(key string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+
+	l.sweepLocked(now)
 
 	cutoff := now.Add(-l.window)
 	kept := l.attempts[key][:0]
@@ -1189,12 +1211,40 @@ func (l *rateLimiter) allow(key string, now time.Time) bool {
 	return true
 }
 
+// sweepLocked drops keys whose attempts have all aged out of the window, so idle
+// keys (including spoofed ones) cannot accumulate unbounded. It runs at most once
+// per window to keep the amortized cost negligible. Caller must hold l.mu.
+func (l *rateLimiter) sweepLocked(now time.Time) {
+	if now.Before(l.nextSweep) {
+		return
+	}
+	l.nextSweep = now.Add(l.window)
+	cutoff := now.Add(-l.window)
+	for key, times := range l.attempts {
+		fresh := false
+		for _, t := range times {
+			if t.After(cutoff) {
+				fresh = true
+				break
+			}
+		}
+		if !fresh {
+			delete(l.attempts, key)
+		}
+	}
+}
+
 func validateRegister(req dto.RegisterRequest) error {
 	if strings.TrimSpace(req.Email) == "" || strings.TrimSpace(req.DisplayName) == "" || strings.TrimSpace(req.Password) == "" {
 		return errors.New("email, display name, and password are required")
 	}
 	if len(req.Password) < 8 {
 		return errors.New("password must be at least 8 characters")
+	}
+	// bcrypt only considers the first 72 bytes and errors past that; reject long
+	// passwords here as a 400 instead of surfacing a 500 from the hasher.
+	if len(req.Password) > 72 {
+		return errors.New("password must be at most 72 bytes")
 	}
 	return nil
 }
@@ -1261,11 +1311,21 @@ func hashPassword(password string) (string, error) {
 	return string(hash), nil
 }
 
-// checkPassword reports whether password matches the stored bcrypt hash. It runs
-// in constant time relative to the hash and never panics on malformed input.
+// checkPassword reports whether password matches the stored bcrypt hash. A
+// malformed or non-bcrypt hash (e.g. a legacy SHA-256 hex) simply yields false.
 func checkPassword(hash, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
+
+// dummyPasswordHash is a valid bcrypt hash of an unguessable value, used to
+// equalize login timing when the email does not exist (see authStore.login).
+var dummyPasswordHash = func() string {
+	h, err := bcrypt.GenerateFromPassword([]byte("timing-equalization-dummy-value"), bcrypt.DefaultCost)
+	if err != nil {
+		panic(err)
+	}
+	return string(h)
+}()
 
 func newToken(prefix string) (string, error) {
 	bytes := make([]byte, 24)

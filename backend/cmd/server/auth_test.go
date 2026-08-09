@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,6 +40,11 @@ func TestPasswordHashingUsesBcrypt(t *testing.T) {
 	if checkPassword("not-a-bcrypt-hash", password) {
 		t.Fatal("checkPassword accepted against a malformed hash")
 	}
+	// The exact legacy on-disk format (unsalted SHA-256 hex) must be rejected — this
+	// is what the "existing dev credentials break" migration note refers to.
+	if checkPassword(hashSecret(password), password) {
+		t.Fatal("checkPassword accepted a legacy unsalted SHA-256 hash")
+	}
 }
 
 func TestRegisterStoresBcryptAndLoginVerifies(t *testing.T) {
@@ -65,6 +72,39 @@ func TestRegisterStoresBcryptAndLoginVerifies(t *testing.T) {
 
 	if _, _, err := store.login(dto.LoginRequest{Email: "user@example.com", Password: "wrong"}, clientInfo{}); err == nil {
 		t.Fatal("login accepted a wrong password")
+	}
+}
+
+func TestHandleLoginReturns429WhenRateLimited(t *testing.T) {
+	store, err := newAuthStore(filepath.Join(t.TempDir(), "auth.json"))
+	if err != nil {
+		t.Fatalf("newAuthStore: %v", err)
+	}
+	// Small limit so the test stays fast (each attempt runs one bcrypt compare).
+	handler := newRouter(&app{store: store, loginLimiter: newRateLimiter(2, time.Minute)})
+
+	attempt := func() (int, string) {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
+			strings.NewReader(`{"email":"nobody@example.com","password":"whatever12"}`))
+		req.RemoteAddr = "203.0.113.7:44444"
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code, rec.Header().Get("Retry-After")
+	}
+
+	if code, _ := attempt(); code != http.StatusUnauthorized {
+		t.Fatalf("attempt 1: want 401, got %d", code)
+	}
+	if code, _ := attempt(); code != http.StatusUnauthorized {
+		t.Fatalf("attempt 2: want 401, got %d", code)
+	}
+	code, retryAfter := attempt()
+	if code != http.StatusTooManyRequests {
+		t.Fatalf("attempt 3: want 429, got %d", code)
+	}
+	if retryAfter == "" {
+		t.Fatal("expected a Retry-After header on the 429 response")
 	}
 }
 

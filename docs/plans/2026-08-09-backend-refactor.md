@@ -83,7 +83,7 @@ backend/
 | **3** | `internal/service` — `AuthService`, `TaskService`, `WorkflowService` (logika + walidacja) | średnie | nie |
 | **4** | `internal/handler` (thin, DI) + `internal/middleware` (auth + `userFromContext`); `cmd/server/main.go` → cienkie wiring + graceful shutdown | średnie | nie |
 | **5** | 🟠 fix bug `createTask` field-values + test regresji | niskie | tak (fix) |
-| **6** | 🔴 bcrypt zamiast SHA-256 (+ obsługa/migracja formatu hasha) | niskie | tak |
+| **6** | ✅ 🔴 bcrypt zamiast SHA-256 + rate limit logowania — **zrobione** (PR #3, przyspieszone przed refactorem, bo krytyczne). **Bez migracji formatu hasha**: brak danych produkcyjnych, więc stare hashe SHA-256 nie są konwertowane (login je odrzuca) — decyzja udokumentowana w PR #3. | niskie | tak |
 | **7** | 🔴 JWT access token (golang-jwt), stateless middleware | średnie | tak |
 | **8** | `oklog/ulid` + `go-playground/validator` | niskie | częściowo |
 

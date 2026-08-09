@@ -82,7 +82,7 @@ Założenia wspólne dla wszystkich endpointów:
 { "tokens": { "accessToken":"...", "refreshToken":"..." }, "user": { ... } }
 ```
 
-**Kody:** 401
+**Kody:** 401, 429 (rate limit: 10 prób / minutę na IP; odpowiedź zawiera nagłówek `Retry-After`)
 
 ---
 
