@@ -19,7 +19,7 @@ Założenia wspólne dla wszystkich endpointów:
 ```json
 {
   "error": {
-    "code": "VALIDATION_ERROR|UNAUTHORIZED|FORBIDDEN|NOT_FOUND|CONFLICT|RATE_LIMITED",
+    "code": "VALIDATION_ERROR|UNAUTHORIZED|FORBIDDEN|NOT_FOUND|CONFLICT|RATE_LIMITED|NOT_IMPLEMENTED",
     "message": "Human readable",
     "details": [{ "field": "title", "reason": "required" }]
   }
