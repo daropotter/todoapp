@@ -597,6 +597,9 @@ func (a *app) handleGetTaskFields(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items := a.store.getTaskFields(taskID)
+	if items == nil {
+		items = make([]dto.FieldValueDTO, 0)
+	}
 	writeJSON(w, http.StatusOK, dto.ListTaskFieldsResponse{Items: items})
 }
 
@@ -624,7 +627,18 @@ func (a *app) handlePutTaskFields(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	items := a.store.setTaskFields(taskID, req.Items)
+	items, err := a.store.setTaskFields(taskID, req.Items)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "Task not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	if items == nil {
+		items = make([]dto.FieldValueDTO, 0)
+	}
 	writeJSON(w, http.StatusOK, dto.ListTaskFieldsResponse{Items: items})
 }
 
@@ -942,17 +956,16 @@ func (s *authStore) createTask(userID string, req dto.CreateTaskRequest) (dto.Ta
 		task.DeadlineDate = &d
 	}
 
+	// Attach field values before persisting so they are actually stored (and
+	// returned by GET /tasks/{id}/fields). Previously they were appended to a local
+	// copy after the task was already persisted, so they were silently dropped.
+	for _, fv := range req.FieldValues {
+		task.FieldValues = append(task.FieldValues, toFieldValueRecord(fv, now))
+	}
+
 	s.state.Tasks = append(s.state.Tasks, task)
 	if err := s.persistLocked(); err != nil {
 		return dto.TaskDTO{}, err
-	}
-
-	fieldValues := make([]dto.FieldValueDTO, 0, len(req.FieldValues))
-	for _, fv := range req.FieldValues {
-		fvDTO := toFieldValueDTO(fv, now)
-		fvDTO.FieldID = fv.FieldID
-		fieldValues = append(fieldValues, fvDTO)
-		task.FieldValues = append(task.FieldValues, toFieldValueRecord(fv, now))
 	}
 
 	return toTaskDTO(task), nil
@@ -1067,7 +1080,7 @@ func (s *authStore) getTaskFields(taskID string) []dto.FieldValueDTO {
 	return nil
 }
 
-func (s *authStore) setTaskFields(taskID string, fields []dto.FieldValueDTO) []dto.FieldValueDTO {
+func (s *authStore) setTaskFields(taskID string, fields []dto.FieldValueDTO) ([]dto.FieldValueDTO, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -1088,10 +1101,12 @@ func (s *authStore) setTaskFields(taskID string, fields []dto.FieldValueDTO) []d
 		task.FieldValues = records
 		task.UpdatedAt = now
 		task.Version++
-		s.persistLocked()
-		return result
+		if err := s.persistLocked(); err != nil {
+			return nil, err
+		}
+		return result, nil
 	}
-	return nil
+	return nil, os.ErrNotExist
 }
 
 func (s *authStore) toWorkflowDTOLocked(workflow workflowRecord) dto.WorkflowDTO {
@@ -1127,7 +1142,8 @@ func (s *authStore) persistLocked() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.path, encoded, 0o644)
+	// 0600: the file holds password hashes, refresh-token hashes, and access tokens.
+	return os.WriteFile(s.path, encoded, 0o600)
 }
 
 type clientInfo struct {
@@ -1363,12 +1379,6 @@ func toTaskDTO(task taskRecord) dto.TaskDTO {
 		ExternalID:       task.ExternalID,
 		SourceMeta:       task.SourceMeta,
 	}
-}
-
-func toFieldValueDTO(fv dto.FieldValueDTO, now time.Time) dto.FieldValueDTO {
-	fv.UpdatedAt = now
-	fv.Version = 1
-	return fv
 }
 
 func toFieldValueRecord(fv dto.FieldValueDTO, now time.Time) taskFieldValueRecord {
