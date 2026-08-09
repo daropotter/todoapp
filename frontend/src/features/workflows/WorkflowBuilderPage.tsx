@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -61,8 +61,11 @@ export function WorkflowBuilderPage() {
     },
   });
 
-  const workflows = workflowsQuery.data?.items ?? [];
-  const selectedWorkflow = workflows.find((workflow) => workflow.id === selectedId);
+  const workflows = useMemo(() => workflowsQuery.data?.items ?? [], [workflowsQuery.data]);
+  const selectedWorkflow = useMemo(
+    () => workflows.find((workflow) => workflow.id === selectedId),
+    [workflows, selectedId],
+  );
 
   useEffect(() => {
     if (selectedWorkflow) {
