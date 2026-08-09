@@ -46,9 +46,13 @@ go run ./cmd/server
 
 ## CI/CD
 
-- `.github/workflows/ci.yml` runs backend tests plus frontend lint, test, and build checks on pushes and pull requests.
-- `.github/workflows/staging.yml` deploys the frontend bundle to GitHub Pages on `main` and exposes the staging URL from the workflow environment.
-- The staging workflow copies `index.html` to `404.html` so SPA routes keep working on GitHub Pages.
+> **Not yet configured.** There is no `.github/workflows/` directory yet. The plan
+> below is the intended setup, tracked as follow-up work:
+>
+> - `ci.yml` — run backend tests plus frontend lint, test, and build on pushes and
+>   pull requests (and wire it as a required status check on `master`).
+> - `staging.yml` — deploy the frontend bundle to GitHub Pages on `master`, copying
+>   `index.html` to `404.html` so SPA routes keep working.
 
 ## Project Structure
 
