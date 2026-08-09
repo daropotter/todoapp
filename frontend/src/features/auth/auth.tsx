@@ -97,12 +97,13 @@ export function AuthProvider({ children }: PropsWithChildren) {
     register: async ({ displayName, email, password }) => {
       const response = await apiRequest<AuthResponse>('/auth/register', {
         method: 'POST',
+        // NOTE: createDefaultWorkspace is intentionally omitted — the backend does
+        // not implement workspace creation yet and rejects the flag with 501.
+        // Re-add it once the workspace layer exists.
         body: JSON.stringify({
           displayName,
           email,
           password,
-          createDefaultWorkspace: true,
-          defaultWorkspaceName: `${displayName.split(' ')[0] || 'My'} Workspace`,
         }),
       });
       setSession(response.user, response.tokens, setUser, setTokens);

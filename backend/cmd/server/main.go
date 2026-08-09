@@ -310,6 +310,15 @@ func (a *app) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Workspaces are not implemented yet. The DTO/docs promise that register can
+	// create a default workspace, so accepting the flag and silently doing nothing
+	// would violate "nothing is created silently". Reject it explicitly until the
+	// workspace layer exists.
+	if req.CreateDefaultWorkspace {
+		writeError(w, http.StatusNotImplemented, "NOT_IMPLEMENTED", "createDefaultWorkspace is not supported yet; omit it or set it to false")
+		return
+	}
+
 	user, tokens, err := a.store.register(req, clientMetadata(r))
 	if err != nil {
 		status := http.StatusInternalServerError

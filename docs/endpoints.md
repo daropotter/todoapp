@@ -40,6 +40,8 @@ Założenia wspólne dla wszystkich endpointów:
 **Co robi:** tworzy użytkownika (email+password), ustawia `user_settings` default, tworzy pierwszy workspace (opcjonalnie).
 **Auth:** public.
 
+> **MVP:** warstwa workspace nie jest jeszcze zaimplementowana. `createDefaultWorkspace: true` jest **odrzucane** kodem `501 NOT_IMPLEMENTED` (zamiast być cicho ignorowane) — na razie pomiń pole lub ustaw `false`.
+
 **Request**
 
 ```json
@@ -61,7 +63,7 @@ Założenia wspólne dla wszystkich endpointów:
 }
 ```
 
-**Kody:** 400, 409 (email zajęty)
+**Kody:** 400, 409 (email zajęty), 501 (`createDefaultWorkspace` niewspierane w MVP)
 
 ---
 
