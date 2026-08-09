@@ -41,7 +41,7 @@ wholesale unless asked.
   `backend/internal/` (`auth`, `config`, `handler`, `middleware`, `repository`,
   `service`), not in the entrypoint.
 - **Auth is required on protected routes.** Every non-public endpoint enforces the
-  bearer-token middleware; return consistent HTTP errors (`400/401/403/404/409/422/500`).
+  bearer-token middleware; return consistent HTTP errors (`400/401/403/404/409/422/500/501`).
 - **Nothing is created silently.** A missing entity is a fast, precise error, not an
   implicit insert.
 - **API base path is `/api/v1`.** The frontend reads it from `VITE_API_URL`.
