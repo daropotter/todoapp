@@ -51,7 +51,9 @@ wholesale unless asked.
 - **Small steps, one logical change per pull request.** Define the outcome, write or
   update tests, implement until green.
 - **Never commit directly to `master`.** Branch (`<type>/<slug>`), open a PR; the PR
-  description carries the meaning. Every change lands through a reviewed PR.
+  description carries the meaning. Every change lands through a PR. While this is a
+  solo repo, self-merge without an approving review is fine; once there is a second
+  maintainer we require one approving review before merge.
 - **Conventional Commits** for commit messages and PR titles (`feat:`, `fix:`,
   `docs:`, `refactor:`, `test:`, `build:`, `chore:` …).
 - **English** for everything in the repo (code, comments, docs).

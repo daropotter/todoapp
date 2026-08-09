@@ -39,8 +39,10 @@ and types).
 - **Never commit to `master`.** Branch first. Branch names are low-significance
   (`<type>/<slug>`, e.g. `feat/tasks-db-persistence`, `fix/auth-refresh-race`);
   the meaning lives in the PR description.
-- **Every change lands through a reviewed PR.** No direct pushes to `master`; a PR
-  needs an approving review and green CI before merge.
+- **Every change lands through a PR.** No direct pushes to `master`. While this is a
+  solo repo, self-merge without an approving review is fine; once there is a second
+  maintainer we require one approving review before merge. Green CI is required once
+  CI exists.
 - **Conventional Commits** for commit messages and PR titles (`feat:`, `fix:`,
   `docs:`, `refactor:`, `test:`, `build:`, `chore:` …).
 - **English** everywhere in the repo.
