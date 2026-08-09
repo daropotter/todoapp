@@ -4,19 +4,21 @@
 
 - Added repo hygiene with `.gitignore`.
 - Added backend containerization in `backend/Dockerfile`.
-- Added frontend lint and test configuration with ESLint and Vitest.
+- Added frontend test configuration with Vitest.
 - Added a minimal frontend regression test in `frontend/src/features/inbox/InboxPage.test.tsx`.
-- Added GitHub Actions workflows for CI and staging deployment in `.github/workflows/`.
-- Updated `README.md` with local tooling and CI/CD notes.
+- Updated `README.md` with local tooling notes.
+
+## Planned (not yet delivered)
+
+- **ESLint config** for the frontend — `package.json` has a `lint` script and the
+  `eslint` devDependency, but no `.eslintrc.*` / `eslint.config.js` yet, so
+  `npm run lint` does not run.
+- **GitHub Actions workflows** for CI (`ci.yml`) and staging deployment
+  (`staging.yml`) in `.github/workflows/` — not created yet.
 
 ## Verification
 
 - `go test ./...` in `backend`
-- `npm run lint` in `frontend`
 - `npm run test -- --run` in `frontend`
 - `npm run build` in `frontend`
-
-## Staging Path
-
-- `staging.yml` deploys the built frontend to GitHub Pages from `main`.
-- The workflow sets `VITE_BASE_PATH` for a project-pages path and copies `index.html` to `404.html` for SPA routing.
+- `npm run lint` — once the ESLint config lands (see Planned).

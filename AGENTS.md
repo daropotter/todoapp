@@ -56,7 +56,9 @@ wholesale unless asked.
   maintainer we require one approving review before merge.
 - **Conventional Commits** for commit messages and PR titles (`feat:`, `fix:`,
   `docs:`, `refactor:`, `test:`, `build:`, `chore:` …).
-- **English** for everything in the repo (code, comments, docs).
+- **English** for code and code comments. Product docs and specs (`docs/`, SQL
+  migration comments) may be written in **Polish** — it is the working language of
+  this project and the source-of-truth docs are already Polish.
 - **CI must be green** before merge (backend `go test`, frontend lint + test + build).
 
 Full workflow and the PR description template: [`CONTRIBUTING.md`](CONTRIBUTING.md).

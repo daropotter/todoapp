@@ -45,7 +45,8 @@ and types).
   CI exists.
 - **Conventional Commits** for commit messages and PR titles (`feat:`, `fix:`,
   `docs:`, `refactor:`, `test:`, `build:`, `chore:` …).
-- **English** everywhere in the repo.
+- **English** for code and code comments; product docs and specs (`docs/`) may be
+  in Polish (see [`AGENTS.md`](AGENTS.md)).
 - **CI must be green** before merge (backend `go test`; frontend lint + test +
   build).
 
